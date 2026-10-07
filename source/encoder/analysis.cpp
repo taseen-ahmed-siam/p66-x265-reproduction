@@ -36,6 +36,249 @@
 
 using namespace X265_NS;
 
+static void p66CountFinalTU4x4(const CUData& ctu,
+                              uint32_t cuAbsPartIdx,
+                              uint32_t tuAbsPartIdx,
+                              uint32_t tuDepth,
+                              bool isInter)
+
+
+
+{
+
+const char* p66Slice =
+    (ctu.m_slice->m_sliceType == I_SLICE) ? "I" :
+    (ctu.m_slice->m_sliceType == P_SLICE) ? "P" : "B";
+
+    const uint32_t log2CUSize = ctu.m_log2CUSize[cuAbsPartIdx];
+    const uint32_t log2TrSize = log2CUSize - tuDepth;
+
+    /*
+     * Follow only the transform tree that exists in the
+     * FINAL committed CTU.
+     */
+    if (tuDepth < ctu.m_tuDepth[tuAbsPartIdx])
+    {
+        const uint32_t qNumParts =
+            1 << ((log2TrSize - 1 - LOG2_UNIT_SIZE) * 2);
+
+        for (uint32_t qIdx = 0; qIdx < 4; qIdx++)
+        {
+            p66CountFinalTU4x4(
+                ctu,
+                cuAbsPartIdx,
+                tuAbsPartIdx + qIdx * qNumParts,
+                tuDepth + 1,
+                isInter);
+        }
+
+        return;
+    }
+
+    /* P66 carrier must be a 4x4 TB */
+    if (log2TrSize != 2)
+        return;
+
+    const uint32_t coeffOffsetY =
+        tuAbsPartIdx << (LOG2_UNIT_SIZE * 2);
+
+    const coeff_t* coeffY =
+        ctu.m_trCoeff[0] + coeffOffsetY;
+
+    /* P66 selected block condition: DC != 0 */
+    if (coeffY[0] == 0)
+        return;
+
+    if (isInter)
+    {
+        fprintf(stderr,
+        "[P66][FINAL-CTU][INTER][%s][4x4][DCNZ] "
+        "ctu=%u cuPart=%u tuPart=%u\n",
+        p66Slice,
+        ctu.m_cuAddr,
+        cuAbsPartIdx,
+        tuAbsPartIdx);
+    }
+    else
+    {
+        fprintf(stderr,
+        "[P66][FINAL-CTU][INTRA][%s][4x4][DCNZ] "
+        "ctu=%u cuPart=%u tuPart=%u\n",
+        p66Slice,
+        ctu.m_cuAddr,
+        cuAbsPartIdx,
+        tuAbsPartIdx);
+    }
+}
+
+struct P66IntraTUStats
+{
+    uint32_t tb4x4;
+    uint32_t nonZero;
+    uint32_t dcNonZero;
+
+    P66IntraTUStats()
+        : tb4x4(0),
+          nonZero(0),
+          dcNonZero(0)
+    {}
+};
+
+
+static void p66CollectIntraTUStats(
+    const CUData& ctu,
+    uint32_t cuAbsPartIdx,
+    uint32_t tuAbsPartIdx,
+    uint32_t tuDepth,
+    P66IntraTUStats& stats)
+{
+    const uint32_t log2CUSize =
+        ctu.m_log2CUSize[cuAbsPartIdx];
+
+    const uint32_t log2TrSize =
+        log2CUSize - tuDepth;
+
+    /*
+     * Follow the FINAL transform tree.
+     */
+    if (tuDepth < ctu.m_tuDepth[tuAbsPartIdx])
+    {
+        const uint32_t qNumParts =
+            1 << ((log2TrSize - 1 - LOG2_UNIT_SIZE) * 2);
+
+        for (uint32_t qIdx = 0; qIdx < 4; qIdx++)
+        {
+            p66CollectIntraTUStats(
+                ctu,
+                cuAbsPartIdx,
+                tuAbsPartIdx + qIdx * qNumParts,
+                tuDepth + 1,
+                stats);
+        }
+
+        return;
+    }
+
+    /*
+     * We only inspect final 4x4 TBs.
+     */
+    if (log2TrSize != 2)
+        return;
+
+    stats.tb4x4++;
+
+    const uint32_t coeffOffsetY =
+        tuAbsPartIdx << (LOG2_UNIT_SIZE * 2);
+
+    const coeff_t* coeffY =
+        ctu.m_trCoeff[0] + coeffOffsetY;
+
+    bool anyNonZero = false;
+
+    for (uint32_t i = 0; i < 16; i++)
+    {
+        if (coeffY[i] != 0)
+        {
+            anyNonZero = true;
+            break;
+        }
+    }
+
+    if (anyNonZero)
+        stats.nonZero++;
+
+    if (coeffY[0] != 0)
+        stats.dcNonZero++;
+}
+
+static void p66CountFinalCTU(const CUData& ctu)
+{
+
+fprintf(stderr,
+        "[P66][FINAL-CTU-BEGIN] ctu=%u\n",
+        ctu.m_cuAddr);
+
+
+    uint32_t cuAbsPartIdx = 0;
+
+    while (cuAbsPartIdx < ctu.m_numPartitions)
+    {
+        const uint32_t log2CUSize =
+            ctu.m_log2CUSize[cuAbsPartIdx];
+
+        /*
+         * Number of 4x4 partitions occupied by this FINAL leaf CU.
+         */
+        const uint32_t numPartsInCU =
+            1u << ((log2CUSize - LOG2_UNIT_SIZE) * 2);
+
+
+        if (ctu.isIntra(cuAbsPartIdx))
+{
+    if (log2CUSize == 3 &&
+        ctu.m_partSize[cuAbsPartIdx] == SIZE_NxN)
+    {
+        P66IntraTUStats stats;
+
+        p66CollectIntraTUStats(
+            ctu,
+            cuAbsPartIdx,
+            cuAbsPartIdx,
+            0,
+            stats);
+
+        fprintf(stderr,
+                "[P66][INTRA-CU] "
+                "poc=%d "
+                "ctu=%u "
+                "cuPart=%u "
+                "tb4x4=%u "
+                "nz=%u "
+                "dcnz=%u\n",
+                ctu.m_slice->m_poc,
+                ctu.m_cuAddr,
+                cuAbsPartIdx,
+                stats.tb4x4,
+                stats.nonZero,
+                stats.dcNonZero);
+
+        /*
+         * Keep existing carrier diagnostic too.
+         */
+        p66CountFinalTU4x4(
+            ctu,
+            cuAbsPartIdx,
+            cuAbsPartIdx,
+            0,
+            false);
+    }
+}
+
+        else if (ctu.isInter(cuAbsPartIdx) &&
+                 !ctu.isSkipped(cuAbsPartIdx))
+        {
+            /*
+             * P66 reconstruction mode:
+             * stock x265 3.4 cannot signal inter SIZE_NxN,
+             * therefore use final 4x4 inter TB condition.
+             */
+            p66CountFinalTU4x4(
+                ctu,
+                cuAbsPartIdx,
+                cuAbsPartIdx,
+                0,
+                true);
+        }
+
+        cuAbsPartIdx += numPartsInCU;
+    }
+}
+
+
+
+
+
+
 /* An explanation of rate distortion levels (--rd-level)
  *
  * rd-level 0 generates no recon per CU (NO RDO or Quant)
@@ -309,6 +552,10 @@ Mode& Analysis::compressCTU(CUData& ctu, Frame& frame, const CUGeom& cuGeom, con
 
     if (m_param->bEnableRdRefine || m_param->bOptCUDeltaQP)
         qprdRefine(ctu, cuGeom, qp, qp);
+
+
+p66CountFinalCTU(ctu);
+
 
     if (m_param->csvLogLevel >= 2)
         collectPUStatistics(ctu, cuGeom);
@@ -1787,6 +2034,8 @@ SplitData Analysis::compressInterCU_rd0_4(const CUData& parentCTU, const CUGeom&
             cuStat.count[depth] += 1;
             cuStat.avgCost[depth] = (temp + md.bestMode->rdCost) / cuStat.count[depth];
         }
+
+
 
         /* Copy best data to encData CTU and recon */
         md.bestMode->cu.copyToPic(depth);
