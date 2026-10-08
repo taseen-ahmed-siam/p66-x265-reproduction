@@ -14,6 +14,18 @@ bool embed3(int coeff[3], int target);
 
 int extract3(const int coeff[3]);
 
+bool isHighFrequency4x4(int index);
+
+int highFrequencyIndex4x4(int scanPosition);
+
+void loadN3HighFrequency4x4(
+    const int16_t block[16],
+    int carrier[3]);
+
+void storeN3HighFrequency4x4(
+    int16_t block[16],
+    const int carrier[3]);
+
 
 /*
  * Deterministic PRNG used by our P66 reproduction.

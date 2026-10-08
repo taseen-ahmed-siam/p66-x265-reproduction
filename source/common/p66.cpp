@@ -68,6 +68,81 @@ int extract3(const int coeff[3])
 }
 
 
+
+bool isHighFrequency4x4(int index)
+{
+    if (index < 0 || index >= 16)
+        return false;
+
+    const int row = index / 4;
+    const int col = index % 4;
+
+    /*
+     * P66 Fig. 2 high-frequency triangular region:
+     *
+     * . . . X
+     * . . X X
+     * . X X X
+     * X X X X
+     */
+    return (row + col) >= 3;
+}
+
+
+
+int highFrequencyIndex4x4(int scanPosition)
+{
+    /*
+     * P66 Fig. 2 reconstructed scan order:
+     *
+     * Y3,3
+     * Y2,3 -> Y3,2
+     * Y1,3 -> Y2,2 -> Y3,1
+     * Y0,3 -> Y1,2 -> Y2,1 -> Y3,0
+     *
+     * x265 row-major indices:
+     * 15, 11, 14, 7, 10, 13, 3, 6, 9, 12
+     */
+    static const int scan[10] =
+    {
+        15,
+        11, 14,
+        7, 10, 13,
+        3, 6, 9, 12
+    };
+
+    if (scanPosition < 0 || scanPosition >= 10)
+        return -1;
+
+    return scan[scanPosition];
+}
+
+
+
+void loadN3HighFrequency4x4(
+    const int16_t block[16],
+    int carrier[3])
+{
+    for (int i = 0; i < 3; i++)
+    {
+        const int index = highFrequencyIndex4x4(i);
+        carrier[i] = block[index];
+    }
+}
+
+
+void storeN3HighFrequency4x4(
+    int16_t block[16],
+    const int carrier[3])
+{
+    for (int i = 0; i < 3; i++)
+    {
+        const int index = highFrequencyIndex4x4(i);
+        block[index] = (int16_t)carrier[i];
+    }
+}
+
+
 /* =========================================================
  * Deterministic P66 reproduction RNG
  * ========================================================= */
