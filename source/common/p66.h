@@ -1,0 +1,46 @@
+#ifndef X265_P66_H
+#define X265_P66_H
+
+#include <stdint.h>
+
+namespace p66
+{
+
+int normalize7(int value);
+
+int map3(const int coeff[3]);
+
+bool embed3(int coeff[3], int target);
+
+int extract3(const int coeff[3]);
+
+
+/*
+ * Deterministic PRNG used by our P66 reproduction.
+ *
+ * NOTE:
+ * The paper reports seed = 1 but does not specify
+ * the exact random-number-generator algorithm.
+ */
+class Rng
+{
+public:
+
+    explicit Rng(uint32_t seed = 1);
+
+    void reset(uint32_t seed);
+
+    uint32_t nextU32();
+
+    double next01();
+
+    bool select(double epsilon);
+
+private:
+
+    uint32_t m_state;
+};
+
+}
+
+#endif
