@@ -26,6 +26,16 @@ void storeN3HighFrequency4x4(
     int16_t block[16],
     const int carrier[3]);
 
+bool embedPayloadN3HighFrequency4x4(
+    int16_t block[16],
+    int payload);
+
+int extractPayloadN3HighFrequency4x4(
+    const int16_t block[16]);
+
+bool hasNonZeroCoefficient4x4(
+    const int16_t block[16]);
+
 
 /*
  * Deterministic PRNG used by our P66 reproduction.

@@ -143,6 +143,63 @@ void storeN3HighFrequency4x4(
 }
 
 
+
+bool embedPayloadN3HighFrequency4x4(
+    int16_t block[16],
+    int payload)
+{
+    /*
+     * N = 3 uses 2 secret bits in the P66 worked example.
+     * Therefore valid payload symbols are 0..3.
+     */
+    if (payload < 0 || payload > 3)
+        return false;
+
+    int carrier[3];
+
+    loadN3HighFrequency4x4(block, carrier);
+
+    /*
+     * Already represents requested payload.
+     * Embedding succeeds without coefficient modification.
+     */
+    if (map3(carrier) == payload)
+        return true;
+
+    if (!embed3(carrier, payload))
+        return false;
+
+    storeN3HighFrequency4x4(block, carrier);
+
+    return true;
+}
+
+
+int extractPayloadN3HighFrequency4x4(
+    const int16_t block[16])
+{
+    int carrier[3];
+
+    loadN3HighFrequency4x4(block, carrier);
+
+    return extract3(carrier);
+}
+
+
+
+bool hasNonZeroCoefficient4x4(
+    const int16_t block[16])
+{
+    for (int i = 0; i < 16; i++)
+    {
+        if (block[i] != 0)
+            return true;
+    }
+
+    return false;
+}
+
+
 /* =========================================================
  * Deterministic P66 reproduction RNG
  * ========================================================= */
