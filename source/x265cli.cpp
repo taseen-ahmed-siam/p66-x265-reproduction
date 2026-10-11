@@ -270,6 +270,7 @@ namespace X265_NS {
         H1("   --cbqpoffs <integer>          Chroma Cb QP Offset [-12..12]. Default %d\n", param->cbQpOffset);
         H1("   --crqpoffs <integer>          Chroma Cr QP Offset [-12..12]. Default %d\n", param->crQpOffset);
         H1("   --scaling-list <string>       Specify a file containing HM style quant scaling lists or 'default' or 'off'. Default: off\n");
+        H1("   --p66-payload <filename>      P66 reproduction secret payload file\n");
         H1("   --zones <zone0>/<zone1>/...   Tweak the bitrate of regions of the video\n");
         H1("                                 Each zone is of the form\n");
         H1("                                   <start frame>,<end frame>,<option>\n");
