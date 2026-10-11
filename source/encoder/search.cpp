@@ -2926,6 +2926,14 @@ void Search::encodeResAndCalcRdInterCU(Mode& interMode, const CUGeom& cuGeom)
     ProfileCUScope(interMode.cu, interRDOElapsedTime[cuGeom.depth], countInterRDO[cuGeom.depth]);
 
     CUData& cu = interMode.cu;
+
+    /*
+     * P66: state before this CU residual tree is evaluated.
+     * If root-CBF zero later wins, none of these TUs exist in
+     * the final bitstream, so both RNG and payload state must
+     * return here.
+     */
+    p66::EmbedState p66ResidualEntryState = interMode.p66State;
     Yuv* reconYuv = &interMode.reconYuv;
     Yuv* predYuv = &interMode.predYuv;
     uint32_t depth = cuGeom.depth;
@@ -3002,6 +3010,14 @@ void Search::encodeResAndCalcRdInterCU(Mode& interMode, const CUGeom& cuGeom)
         {
             cu.clearCbf();
             cu.setTUDepthSubParts(0, 0, depth);
+
+            /*
+             * P66: root CBF zero removes the entire residual tree.
+             * Decoder will traverse no residual TUs for this CU,
+             * therefore undo every RNG/payload advance made while
+             * evaluating estimateResidualQT().
+             */
+            interMode.p66State = p66ResidualEntryState;
         }
     }
 

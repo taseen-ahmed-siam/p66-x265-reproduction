@@ -337,6 +337,30 @@ bool Rng::select(double epsilon)
 
 
 
+bool hasNonZeroUnmodifiedN3Coefficient4x4(
+    const int16_t block[16])
+{
+    if (!block)
+        return false;
+
+    /*
+     * N=3 modifies only indexes 15, 11 and 14.
+     * A non-zero coefficient anywhere else cannot be changed
+     * by embedding and therefore guarantees CBF stays non-zero.
+     */
+    for (int i = 0; i < 16; ++i)
+    {
+        if (i == 15 || i == 11 || i == 14)
+            continue;
+
+        if (block[i] != 0)
+            return true;
+    }
+
+    return false;
+}
+
+
 bool tryEmbedPayloadN3HighFrequency4x4(
     int16_t block[16],
     EmbedState& state,
@@ -359,11 +383,6 @@ bool tryEmbedPayloadN3HighFrequency4x4(
 
     // Paper: each eligible 4x4 TB corresponds to rho.
     if (!state.rng.select(epsilon))
-        return false;
-
-    // Keep CBF safely non-zero while modifying only HF coefficients.
-    // Fig.2 / worked examples use DC != 0 for this constraint.
-    if (!hasNonZeroDC4x4(block))
         return false;
 
     if (!hasNonZeroCoefficient4x4(block))

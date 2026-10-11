@@ -101,6 +101,11 @@ bool tryEmbedPayloadN3HighFrequency4x4(
     uint64_t payloadBitCount,
     double epsilon);
 
+
+
+bool hasNonZeroUnmodifiedN3Coefficient4x4(
+    const int16_t block[16]);
+
 }
 
 #endif
