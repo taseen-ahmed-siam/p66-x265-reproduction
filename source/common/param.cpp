@@ -125,6 +125,7 @@ void x265_param_default(x265_param* param)
     param->logLevel = X265_LOG_INFO;
     param->csvLogLevel = 0;
     param->csvfn = NULL;
+    param->p66PayloadFile = NULL;
     param->rc.lambdaFileName = NULL;
     param->bLogCuStats = 0;
     param->decodedPictureHashSEI = 0;
@@ -1180,6 +1181,7 @@ int x265_param_parse(x265_param* p, const char* name, const char* value)
     }
     OPT("stats") p->rc.statFileName = strdup(value);
     OPT("scaling-list") p->scalingLists = strdup(value);
+    OPT("p66-payload") p->p66PayloadFile = strdup(value);
     OPT2("pools", "numa-pools") p->numaPools = strdup(value);
     OPT("lambda-file") p->rc.lambdaFileName = strdup(value);
     OPT("analysis-reuse-file") p->analysisReuseFileName = strdup(value);
@@ -2361,6 +2363,8 @@ void x265_copy_params(x265_param* dst, x265_param* src)
     dst->noiseReductionIntra = src->noiseReductionIntra;
     if (src->scalingLists) dst->scalingLists = strdup(src->scalingLists);
     else dst->scalingLists = NULL;
+    if (src->p66PayloadFile) dst->p66PayloadFile = strdup(src->p66PayloadFile);
+    else dst->p66PayloadFile = NULL;
     dst->bEnableStrongIntraSmoothing = src->bEnableStrongIntraSmoothing;
     dst->bEnableConstrainedIntra = src->bEnableConstrainedIntra;
     dst->maxNumMergeCand = src->maxNumMergeCand;

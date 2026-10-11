@@ -1129,6 +1129,9 @@ typedef struct x265_param
      *   correctly. Custom lists must be signaled in the SPS. */
     const char *scalingLists;
 
+    /* P66 reproduction: external secret payload file */
+    const char *p66PayloadFile;
+
     /*== Intra Coding Tools ==*/
 
     /* Enable constrained intra prediction. This causes intra prediction to

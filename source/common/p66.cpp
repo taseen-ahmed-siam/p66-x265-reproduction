@@ -1,5 +1,7 @@
 #include "p66.h"
 
+#include <fstream>
+
 namespace p66
 {
 
@@ -199,6 +201,74 @@ bool hasNonZeroCoefficient4x4(
     return false;
 }
 
+bool hasNonZeroDC4x4(
+    const int16_t block[16])
+{
+    return block[0] != 0;
+}
+
+bool payloadSymbol2Bit(
+    const uint8_t* data,
+    uint64_t payloadBitCount,
+    uint64_t symbolIndex,
+    int& symbol)
+{
+    if (!data)
+        return false;
+
+    if (symbolIndex > (UINT64_MAX / 2))
+        return false;
+
+    const uint64_t bitOffset = symbolIndex * 2;
+
+    if (bitOffset > payloadBitCount ||
+        payloadBitCount - bitOffset < 2)
+        return false;
+
+    const uint64_t byteIndex = bitOffset >> 3;
+    const uint32_t bitInByte = (uint32_t)(bitOffset & 7);
+    const uint32_t shift = 6 - bitInByte;
+
+    symbol = (data[byteIndex] >> shift) & 0x03;
+
+    return true;
+}
+
+bool loadPayloadFile(
+    const char* path,
+    std::vector<uint8_t>& payload)
+{
+    payload.clear();
+
+    if (!path || !path[0])
+        return false;
+
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+
+    if (!file)
+        return false;
+
+    const std::streamoff size = file.tellg();
+
+    if (size < 0)
+        return false;
+
+    file.seekg(0, std::ios::beg);
+
+    payload.resize((size_t)size);
+
+    if (size > 0 &&
+        !file.read(reinterpret_cast<char*>(&payload[0]),
+                   (std::streamsize)size))
+    {
+        payload.clear();
+        return false;
+    }
+
+    return true;
+}
+
+
 
 /* =========================================================
  * Deterministic P66 reproduction RNG
@@ -263,6 +333,49 @@ bool Rng::select(double epsilon)
     const double rho = next01();
 
     return rho < epsilon;
+}
+
+
+
+bool tryEmbedPayloadN3HighFrequency4x4(
+    int16_t block[16],
+    EmbedState& state,
+    const uint8_t* payload,
+    uint64_t payloadBitCount,
+    double epsilon)
+{
+    if (!block || !payload)
+        return false;
+
+    int symbol = -1;
+
+    // No more complete 2-bit symbols available.
+    if (!payloadSymbol2Bit(
+            payload,
+            payloadBitCount,
+            state.payloadSymbolIndex,
+            symbol))
+        return false;
+
+    // Paper: each eligible 4x4 TB corresponds to rho.
+    if (!state.rng.select(epsilon))
+        return false;
+
+    // Keep CBF safely non-zero while modifying only HF coefficients.
+    // Fig.2 / worked examples use DC != 0 for this constraint.
+    if (!hasNonZeroDC4x4(block))
+        return false;
+
+    if (!hasNonZeroCoefficient4x4(block))
+        return false;
+
+    if (!embedPayloadN3HighFrequency4x4(block, symbol))
+        return false;
+
+    state.payloadSymbolIndex++;
+    state.embeddedSymbols++;
+
+    return true;
 }
 
 }

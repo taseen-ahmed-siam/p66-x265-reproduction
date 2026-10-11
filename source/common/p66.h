@@ -2,6 +2,7 @@
 #define X265_P66_H
 
 #include <stdint.h>
+#include <vector>
 
 namespace p66
 {
@@ -36,6 +37,21 @@ int extractPayloadN3HighFrequency4x4(
 bool hasNonZeroCoefficient4x4(
     const int16_t block[16]);
 
+bool hasNonZeroDC4x4(
+    const int16_t block[16]);
+
+bool payloadSymbol2Bit(
+    const uint8_t* data,
+    uint64_t payloadBitCount,
+    uint64_t symbolIndex,
+    int& symbol);
+
+bool loadPayloadFile(
+    const char* path,
+    std::vector<uint8_t>& payload);
+
+
+
 
 /*
  * Deterministic PRNG used by our P66 reproduction.
@@ -62,6 +78,28 @@ private:
 
     uint32_t m_state;
 };
+
+
+struct EmbedState
+{
+    Rng rng;
+    uint64_t payloadSymbolIndex;
+    uint64_t embeddedSymbols;
+
+    explicit EmbedState(uint32_t seed = 1)
+        : rng(seed),
+          payloadSymbolIndex(0),
+          embeddedSymbols(0)
+    {
+    }
+};
+
+bool tryEmbedPayloadN3HighFrequency4x4(
+    int16_t block[16],
+    EmbedState& state,
+    const uint8_t* payload,
+    uint64_t payloadBitCount,
+    double epsilon);
 
 }
 

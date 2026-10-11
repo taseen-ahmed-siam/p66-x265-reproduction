@@ -28,6 +28,7 @@
 #include "common.h"
 #include "predict.h"
 #include "quant.h"
+#include "p66.h"
 #include "bitcost.h"
 #include "framedata.h"
 #include "yuv.h"
@@ -104,6 +105,8 @@ struct Mode
     Yuv        predYuv;
     Yuv        reconYuv;
     Entropy    contexts;
+
+    p66::EmbedState p66State;
 
     enum { MAX_INTER_PARTS = 2 };
 
@@ -261,6 +264,10 @@ public:
     Frame*          m_frame;
     const Slice*    m_slice;
 
+    p66::EmbedState m_p66State;
+    std::vector<uint8_t> m_p66Payload;
+    uint64_t m_p66PayloadBitCount;
+
     Entropy         m_entropyCoder;
     RQTData         m_rqt[NUM_FULL_DEPTH];
 
@@ -299,6 +306,16 @@ public:
 
     // mark temp RD entropy contexts as uninitialized; useful for finding loads without stores
     void     invalidateContexts(int fromDepth);
+
+    inline void p66SnapshotState(Mode& mode)
+    {
+        mode.p66State = m_p66State;
+    }
+
+    inline void p66CommitState(const Mode& mode)
+    {
+        m_p66State = mode.p66State;
+    }
 
     // full RD search of intra modes
     void     checkIntra(Mode& intraMode, const CUGeom& cuGeom, PartSize partSizes);

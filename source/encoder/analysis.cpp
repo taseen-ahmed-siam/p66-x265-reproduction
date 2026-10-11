@@ -764,6 +764,8 @@ uint64_t Analysis::compressIntraCU(const CUData& parentCTU, const CUGeom& cuGeom
     ModeDepth& md = m_modeDepth[depth];
     md.bestMode = NULL;
 
+    p66::EmbedState p66EntryState = m_p66State;
+
     bool mightSplit = !(cuGeom.flags & CUGeom::LEAF);
     bool mightNotSplit = !(cuGeom.flags & CUGeom::SPLIT_MANDATORY);
 
@@ -784,6 +786,7 @@ uint64_t Analysis::compressIntraCU(const CUData& parentCTU, const CUGeom& cuGeom
         {
             Mode& mode = md.pred[0];
             md.bestMode = &mode;
+            mode.p66State = p66EntryState;
             mode.cu.initSubCU(parentCTU, cuGeom, qp);
             bool reuseModes = !((m_param->intraRefine == 3) ||
                                 (m_param->intraRefine == 2 && parentCTU.m_lumaIntraDir[cuGeom.absPartIdx] > DC_IDX));
@@ -803,12 +806,14 @@ uint64_t Analysis::compressIntraCU(const CUData& parentCTU, const CUGeom& cuGeom
     }
     else if (cuGeom.log2CUSize != MAX_LOG2_CU_SIZE && mightNotSplit)
     {
+        md.pred[PRED_INTRA].p66State = p66EntryState;
         md.pred[PRED_INTRA].cu.initSubCU(parentCTU, cuGeom, qp);
         checkIntra(md.pred[PRED_INTRA], cuGeom, SIZE_2Nx2N);
         checkBestMode(md.pred[PRED_INTRA], depth);
 
         if (cuGeom.log2CUSize == 3 && m_slice->m_sps->quadtreeTULog2MinSize < 3)
         {
+            md.pred[PRED_INTRA_NxN].p66State = p66EntryState;
             md.pred[PRED_INTRA_NxN].cu.initSubCU(parentCTU, cuGeom, qp);
             checkIntra(md.pred[PRED_INTRA_NxN], cuGeom, SIZE_NxN);
             checkBestMode(md.pred[PRED_INTRA_NxN], depth);
@@ -838,6 +843,8 @@ uint64_t Analysis::compressIntraCU(const CUData& parentCTU, const CUGeom& cuGeom
         int32_t nextQP = qp;
         uint64_t curCost = 0;
         int skipSplitCheck = 0;
+
+        m_p66State = p66EntryState;
 
         for (uint32_t subPartIdx = 0; subPartIdx < 4; subPartIdx++)
         {
@@ -878,6 +885,10 @@ uint64_t Analysis::compressIntraCU(const CUData& parentCTU, const CUGeom& cuGeom
                     memset(parentCTU.m_cuDepth + childGeom.absPartIdx, 0, childGeom.numPartitions);
             }
         }
+
+        splitPred->p66State = m_p66State;
+        m_p66State = p66EntryState;
+
         if (!skipSplitCheck)
         {
             nextContext->store(splitPred->contexts);
@@ -905,6 +916,9 @@ uint64_t Analysis::compressIntraCU(const CUData& parentCTU, const CUGeom& cuGeom
             maxTUDepth = X265_MAX(maxTUDepth, md.bestMode->cu.m_tuDepth[i]);
         ctu->m_refTuDepth[cuGeom.geomRecurId] = maxTUDepth;
     }
+
+    /* Commit only the winning candidate's P66 state */
+    p66CommitState(*md.bestMode);
 
     /* Copy best data to encData CTU and recon */
     md.bestMode->cu.copyToPic(depth);
@@ -1399,6 +1413,11 @@ SplitData Analysis::compressInterCU_rd0_4(const CUData& parentCTU, const CUGeom&
     uint32_t cuAddr = parentCTU.m_cuAddr;
     ModeDepth& md = m_modeDepth[depth];
 
+    p66::EmbedState p66EntryState = m_p66State;
+
+    for (int p66Mode = 0; p66Mode < MAX_PRED_TYPES; p66Mode++)
+        md.pred[p66Mode].p66State = p66EntryState;
+
 
     if (m_param->searchMethod == X265_SEA)
     {
@@ -1599,6 +1618,8 @@ SplitData Analysis::compressInterCU_rd0_4(const CUData& parentCTU, const CUGeom&
             int nextQP = qp;
             splitIntra = false;
 
+            m_p66State = p66EntryState;
+
             for (uint32_t subPartIdx = 0; subPartIdx < 4; subPartIdx++)
             {
                 const CUGeom& childGeom = *(&cuGeom + cuGeom.childOffset + subPartIdx);
@@ -1627,6 +1648,9 @@ SplitData Analysis::compressInterCU_rd0_4(const CUData& parentCTU, const CUGeom&
                 else
                     splitCU->setEmptyPart(childGeom, subPartIdx);
             }
+            splitPred->p66State = m_p66State;
+            m_p66State = p66EntryState;
+
             nextContext->store(splitPred->contexts);
 
             if (mightNotSplit)
@@ -2036,6 +2060,9 @@ SplitData Analysis::compressInterCU_rd0_4(const CUData& parentCTU, const CUGeom&
         }
 
 
+
+        /* Commit only the winning candidate's P66 state */
+        p66CommitState(*md.bestMode);
 
         /* Copy best data to encData CTU and recon */
         md.bestMode->cu.copyToPic(depth);

@@ -68,12 +68,38 @@ Search::Search()
     m_slice = NULL;
     m_frame = NULL;
     m_maxTUDepth = -1;
+    m_p66PayloadBitCount = 0;
 }
 
 bool Search::initSearch(const x265_param& param, ScalingList& scalingList)
 {
     uint32_t maxLog2CUSize = g_log2Size[param.maxCUSize];
     m_param = &param;
+
+    m_p66Payload.clear();
+    m_p66PayloadBitCount = 0;
+
+    if (param.p66PayloadFile)
+    {
+        if (!p66::loadPayloadFile(param.p66PayloadFile, m_p66Payload))
+        {
+            x265_log(&param, X265_LOG_ERROR,
+                     "P66: unable to read payload file: %s\n",
+                     param.p66PayloadFile);
+            return false;
+        }
+
+        if (m_p66Payload.empty())
+        {
+            x265_log(&param, X265_LOG_ERROR,
+                     "P66: payload file is empty: %s\n",
+                     param.p66PayloadFile);
+            return false;
+        }
+
+        m_p66PayloadBitCount = (uint64_t)m_p66Payload.size() * 8;
+    }
+
     m_bFrameParallel = param.frameNumThreads > 1;
     m_numLayers = g_log2Size[param.maxCUSize] - 2;
 
@@ -304,6 +330,10 @@ void Search::codeCoeffQTChroma(const CUData& cu, uint32_t tuDepth, uint32_t absP
 
 void Search::codeIntraLumaQT(Mode& mode, const CUGeom& cuGeom, uint32_t tuDepth, uint32_t absPartIdx, bool bAllowSplit, Cost& outCost, const uint32_t depthRange[2])
 {
+    /* P66: state before this intra TU RDO decision */
+    p66::EmbedState p66TUEntryState = mode.p66State;
+    p66::EmbedState p66FullState = p66TUEntryState;
+
     CUData& cu = mode.cu;
     uint32_t fullDepth  = cuGeom.depth + tuDepth;
     uint32_t log2TrSize = cuGeom.log2CUSize - tuDepth;
@@ -357,6 +387,52 @@ void Search::codeIntraLumaQT(Mode& mode, const CUGeom& cuGeom, uint32_t tuDepth,
         primitives.cu[sizeIdx].calcresidual[stride % 64 == 0](fenc, pred, residual, stride);
 
         uint32_t numSig = m_quant.transformNxN(cu, fenc, stride, residual, stride, coeffY, log2TrSize, TEXT_LUMA, absPartIdx, false);
+
+        /*
+         * P66 intra carrier:
+         *
+         * Paper requirement:
+         *   PB = 4x4
+         *   TB = 4x4
+         *   high-frequency DST coefficients
+         *
+         * In x265 this corresponds to an 8x8 intra CU using
+         * SIZE_NxN, which produces four 4x4 prediction blocks.
+         */
+        if (m_param->p66PayloadFile &&
+            cu.m_partSize[0] == SIZE_NxN &&
+            cuGeom.log2CUSize == 3 &&
+            log2TrSize == 2 &&
+            !m_p66Payload.empty())
+        {
+            bool p66Embedded =
+                p66::tryEmbedPayloadN3HighFrequency4x4(
+                    coeffY,
+                    mode.p66State,
+                    &m_p66Payload[0],
+                    m_p66PayloadBitCount,
+                    0.6);
+
+            if (p66Embedded)
+            {
+                /*
+                 * ±1 embedding may alter the number of non-zero
+                 * coefficients, so recompute numSig before CBF,
+                 * inverse transform and entropy coding.
+                 */
+                uint32_t p66NumSig = 0;
+
+                for (uint32_t p66Coeff = 0;
+                     p66Coeff < 16;
+                     p66Coeff++)
+                {
+                    if (coeffY[p66Coeff] != 0)
+                        p66NumSig++;
+                }
+
+                numSig = p66NumSig;
+            }
+        }
         if (numSig)
         {
             m_quant.invtransformNxN(cu, residual, stride, coeffY, log2TrSize, TEXT_LUMA, true, false, numSig);
@@ -432,8 +508,17 @@ void Search::codeIntraLumaQT(Mode& mode, const CUGeom& cuGeom, uint32_t tuDepth,
     else
         fullCost.rdcost = MAX_INT64;
 
+    /*
+     * P66: remember state produced by the full-TU candidate.
+     * The split candidate must be evaluated independently.
+     */
+    p66FullState = mode.p66State;
+
     if (mightSplit)
     {
+        /* P66: split candidate starts from TU entry state */
+        mode.p66State = p66TUEntryState;
+
         if (mightNotSplit)
         {
             m_entropyCoder.store(m_rqt[fullDepth].rqtTest);  // save state after full TU encode
@@ -485,6 +570,9 @@ void Search::codeIntraLumaQT(Mode& mode, const CUGeom& cuGeom, uint32_t tuDepth,
         }
         else
         {
+            /* P66: full TU won, restore its carrier state */
+            mode.p66State = p66FullState;
+
             // recover entropy state of full-size TU encode
             m_entropyCoder.load(m_rqt[fullDepth].rqtTest);
 
@@ -772,6 +860,8 @@ void Search::extractIntraResultQT(CUData& cu, Yuv& reconYuv, uint32_t tuDepth, u
         uint32_t coeffOffsetY = absPartIdx << (LOG2_UNIT_SIZE * 2);
         coeff_t* coeffSrcY    = m_rqt[qtLayer].coeffRQT[0] + coeffOffsetY;
         coeff_t* coeffDestY   = cu.m_trCoeff[0]            + coeffOffsetY;
+
+
         memcpy(coeffDestY, coeffSrcY, sizeof(coeff_t) << (log2TrSize * 2));
 
         // copy reconstruction
@@ -1377,7 +1467,7 @@ void Search::checkIntraInInter(Mode& intraMode, const CUGeom& cuGeom)
     if (primitives.cu[sizeIdx].intra_pred_allangs)
     {
         primitives.cu[sizeIdx].transpose(m_fencTransposed, fenc, scaleStride);
-        primitives.cu[sizeIdx].intra_pred_allangs(m_intraPredAngs, intraNeighbourBuf[0], intraNeighbourBuf[1], (scaleTuSize <= 16)); 
+        primitives.cu[sizeIdx].intra_pred_allangs(m_intraPredAngs, intraNeighbourBuf[0], intraNeighbourBuf[1], (scaleTuSize <= 16));
     }
     else
         allangs = false;
@@ -1528,6 +1618,11 @@ sse_t Search::estIntraPredQT(Mode &intraMode, const CUGeom& cuGeom, const uint32
     // loop over partitions
     for (uint32_t puIdx = 0; puIdx < numPU; puIdx++, absPartIdx += qNumParts)
     {
+        /*
+         * P66: all intra directions for this PB must begin
+         * from exactly the same RNG/payload state.
+         */
+        p66::EmbedState p66PUEntryState = intraMode.p66State;
         uint32_t bmode = 0;
 
         if (intraMode.cu.m_lumaIntraDir[puIdx] != (uint8_t)ALL_IDX)
@@ -1623,7 +1718,7 @@ sse_t Search::estIntraPredQT(Mode &intraMode, const CUGeom& cuGeom, const uint32
 
                 uint64_t paddedBcost = bcost + (bcost >> 2); // 1.25%
                 for (int mode = 0; mode < 35; mode++)
-                    if ((modeCosts[mode] < paddedBcost) || ((uint32_t)mode == mpmModes[0])) 
+                    if ((modeCosts[mode] < paddedBcost) || ((uint32_t)mode == mpmModes[0]))
                         /* choose for R-D analysis only if this mode passes cost threshold or matches MPM[0] */
                         updateCandList(mode, modeCosts[mode], maxCandCount, rdModeList, candCostList);
             }
@@ -1640,6 +1735,9 @@ sse_t Search::estIntraPredQT(Mode &intraMode, const CUGeom& cuGeom, const uint32
                 m_entropyCoder.load(m_rqt[depth].cur);
                 cu.setLumaIntraDirSubParts(rdModeList[i], absPartIdx, depth + initTuDepth);
 
+                /* P66: rejected intra candidates must not consume state */
+                intraMode.p66State = p66PUEntryState;
+
                 Cost icosts;
                 if (checkTransformSkip)
                     codeIntraLumaTSkip(intraMode, cuGeom, initTuDepth, absPartIdx, icosts);
@@ -1652,6 +1750,10 @@ sse_t Search::estIntraPredQT(Mode &intraMode, const CUGeom& cuGeom, const uint32
         ProfileCUScope(intraMode.cu, intraRDOElapsedTime[cuGeom.depth], countIntraRDO[cuGeom.depth]);
 
         /* remeasure best mode, allowing TU splits */
+
+        /* P66: re-run winner from clean PU entry state */
+        intraMode.p66State = p66PUEntryState;
+
         cu.setLumaIntraDirSubParts(bmode, absPartIdx, depth + initTuDepth);
         m_entropyCoder.load(m_rqt[depth].cur);
 
@@ -2110,7 +2212,7 @@ void Search::singleMotionEstimation(Search& master, Mode& interMode, const Predi
 
     setSearchRange(interMode.cu, mvp, m_param->searchRange, mvmin, mvmax);
 
-    int satdCost = m_me.motionEstimate(&m_slice->m_mref[list][ref], mvmin, mvmax, mvp, numMvc, mvc, m_param->searchRange, outmv, m_param->maxSlices, 
+    int satdCost = m_me.motionEstimate(&m_slice->m_mref[list][ref], mvmin, mvmax, mvp, numMvc, mvc, m_param->searchRange, outmv, m_param->maxSlices,
       m_param->bSourceReferenceEstimation ? m_slice->m_refFrameList[list][ref]->m_fencPic->getLumaAddr(0) : 0);
 
     if (m_param->bEnableHME && mvp_lowres.notZero() && mvp_lowres != mvp)
@@ -2315,7 +2417,7 @@ void Search::predInterSearch(Mode& interMode, const CUGeom& cuGeom, bool bChroma
                     mvp = checkBestMVP(amvp, outmv, mvpIdx, bits, cost);
                 else
                 {
-                    /* It is more accurate to compare with actual mvp that was used in motionestimate than amvp[mvpIdx]. Here 
+                    /* It is more accurate to compare with actual mvp that was used in motionestimate than amvp[mvpIdx]. Here
                       the actual mvp is bestME from pass 1 for that mvpIdx */
                     int diffBits = m_me.bitcost(outmv, amvp[!mvpIdx]) - m_me.bitcost(outmv, mvpIn);
                     if (diffBits < 0)
@@ -2339,7 +2441,7 @@ void Search::predInterSearch(Mode& interMode, const CUGeom& cuGeom, bool bChroma
                     bestME[list].ref = ref;
                 }
                 bDoUnidir = false;
-            }            
+            }
         }
         else if (m_param->bDistributeMotionEstimation)
         {
@@ -2426,7 +2528,7 @@ void Search::predInterSearch(Mode& interMode, const CUGeom& cuGeom, bool bChroma
                             m_me.integral[planes] = interMode.fencYuv->m_integral[list][ref][planes] + puX * pu.width + puY * pu.height * m_slice->m_refFrameList[list][ref]->m_reconPic->m_stride;
                     }
                     setSearchRange(cu, mvp, m_param->searchRange, mvmin, mvmax);
-                    int satdCost = m_me.motionEstimate(&slice->m_mref[list][ref], mvmin, mvmax, mvp, numMvc, mvc, m_param->searchRange, outmv, m_param->maxSlices, 
+                    int satdCost = m_me.motionEstimate(&slice->m_mref[list][ref], mvmin, mvmax, mvp, numMvc, mvc, m_param->searchRange, outmv, m_param->maxSlices,
                       m_param->bSourceReferenceEstimation ? m_slice->m_refFrameList[list][ref]->m_fencPic->getLumaAddr(0) : 0);
 
                     if (m_param->bEnableHME && mvp_lowres.notZero() && mvp_lowres != mvp)
@@ -3171,12 +3273,16 @@ bool Search::splitTU(Mode& mode, const CUGeom& cuGeom, uint32_t absPartIdx, uint
         splitCost.rdcost = m_rdCost.calcSsimRdCost(splitCost.distortion, splitCost.bits, splitCost.energy);
     else
         splitCost.rdcost = m_rdCost.calcRdCost(splitCost.distortion, splitCost.bits);
-        
+
     return ycbf || ucbf || vcbf;
 }
 
 void Search::estimateResidualQT(Mode& mode, const CUGeom& cuGeom, uint32_t absPartIdx, uint32_t tuDepth, ShortYuv& resiYuv, Cost& outCosts, const uint32_t depthRange[2], int32_t splitMore)
 {
+
+    /* P66: state before this TU RDO decision */
+    p66::EmbedState p66TUEntryState = mode.p66State;
+
     CUData& cu = mode.cu;
     uint32_t depth = cuGeom.depth + tuDepth;
     uint32_t log2TrSize = cuGeom.log2CUSize - tuDepth;
@@ -3275,6 +3381,49 @@ void Search::estimateResidualQT(Mode& mode, const CUGeom& cuGeom, uint32_t absPa
         const pixel* fenc = fencYuv->getLumaAddr(absPartIdx);
         int16_t* resi = resiYuv.getLumaAddr(absPartIdx);
         numSig[TEXT_LUMA][0] = m_quant.transformNxN(cu, fenc, fencYuv->m_size, resi, resiYuv.m_size, coeffCurY, log2TrSize, TEXT_LUMA, absPartIdx, false);
+
+        bool p66EmbeddedLuma = false;
+
+        /*
+         * P66 reproduction:
+         *   - luma only
+         *   - 4x4 transform block
+         *   - normal transform only, no transform skip
+         *   - epsilon = 0.6
+         *   - candidate-local mode.p66State
+         */
+        if (m_param->p66PayloadFile &&
+            log2TrSize == 2 &&
+            !checkTransformSkipY &&
+            !m_p66Payload.empty())
+        {
+            p66EmbeddedLuma =
+                p66::tryEmbedPayloadN3HighFrequency4x4(
+                    coeffCurY,
+                    mode.p66State,
+                    &m_p66Payload[0],
+                    m_p66PayloadBitCount,
+                    0.6);
+
+            /*
+             * Embedding can change a coefficient 0<->1,
+             * therefore transformNxN()'s original numSig
+             * may no longer be correct.
+             */
+            if (p66EmbeddedLuma)
+            {
+                uint32_t p66NumSig = 0;
+
+                for (uint32_t p66Coeff = 0; p66Coeff < 16; p66Coeff++)
+                {
+                    if (coeffCurY[p66Coeff] != 0)
+                        p66NumSig++;
+                }
+
+                numSig[TEXT_LUMA][0] = p66NumSig;
+            }
+        }
+
         cbfFlag[TEXT_LUMA][0] = !!numSig[TEXT_LUMA][0];
 
         m_entropyCoder.resetBits();
@@ -3288,7 +3437,7 @@ void Search::estimateResidualQT(Mode& mode, const CUGeom& cuGeom, uint32_t absPa
 
         X265_CHECK(log2TrSize <= 5, "log2TrSize is too large\n");
 
-        //Assuming zero residual 
+        //Assuming zero residual
         sse_t zeroDistY = primitives.cu[partSize].sse_pp(fenc, fencYuv->m_size, mode.predYuv.getLumaAddr(absPartIdx), mode.predYuv.m_size);
         uint32_t zeroEnergyY = 0;
         if (m_rdCost.m_psyRd)
@@ -3376,7 +3525,19 @@ void Search::estimateResidualQT(Mode& mode, const CUGeom& cuGeom, uint32_t absPa
 
         cu.setCbfSubParts(cbfFlag[TEXT_LUMA][0] << tuDepth, TEXT_LUMA, absPartIdx, depth);
 
-        if (codeChroma)
+                /*
+         * P66: null-CBF RDO can discard an embedded luma residual.
+         * The final 4x4 TB still exists, so keep the advanced RNG,
+         * but do not consume the payload symbol.
+         */
+        if (p66EmbeddedLuma && !cbfFlag[TEXT_LUMA][0])
+        {
+            p66::Rng p66AdvancedRng = mode.p66State.rng;
+            mode.p66State = p66TUEntryState;
+            mode.p66State.rng = p66AdvancedRng;
+        }
+
+if (codeChroma)
         {
             uint32_t coeffOffsetC = coeffOffsetY >> (m_hChromaShift + m_vChromaShift);
             uint32_t strideResiC  = m_rqt[qtLayer].resiQtYuv.m_csize;
@@ -3411,7 +3572,7 @@ void Search::estimateResidualQT(Mode& mode, const CUGeom& cuGeom, uint32_t absPa
                     int16_t* curResiC = m_rqt[qtLayer].resiQtYuv.getChromaAddr(chromaId, absPartIdxC);
                     zeroDistC = m_rdCost.scaleChromaDist(chromaId, primitives.cu[log2TrSizeC - 2].sse_pp(fenc, fencYuv->m_csize, mode.predYuv.getChromaAddr(chromaId, absPartIdxC), mode.predYuv.m_csize));
 
-                    // Assuming zero residual 
+                    // Assuming zero residual
                     if (m_rdCost.m_psyRd)
                         zeroEnergyC = m_rdCost.psyCost(partSizeC, fenc, fencYuv->m_csize, mode.predYuv.getChromaAddr(chromaId, absPartIdxC), mode.predYuv.m_csize);
                     else if(m_rdCost.m_ssimRd)
@@ -3802,6 +3963,8 @@ void Search::estimateResidualQT(Mode& mode, const CUGeom& cuGeom, uint32_t absPa
                 outCosts.energy     += splitCost.energy;
                 return;
             }
+
+
             else
                 outCosts.energy     += splitCost.energy;
         }
@@ -3809,6 +3972,9 @@ void Search::estimateResidualQT(Mode& mode, const CUGeom& cuGeom, uint32_t absPa
         cu.setTransformSkipSubParts(bestTransformMode[TEXT_LUMA][0], TEXT_LUMA, absPartIdx, depth);
         if (codeChroma)
         {
+            /* P66: split TU rejected, rollback child carrier state */
+            mode.p66State = p66TUEntryState;
+
             if (!splitIntoSubTUs)
             {
                 cu.setTransformSkipSubParts(bestTransformMode[TEXT_CHROMA_U][0], TEXT_CHROMA_U, absPartIdx, depth);
@@ -3917,6 +4083,7 @@ void Search::saveResidualQTData(CUData& cu, ShortYuv& resiYuv, uint32_t absPartI
     uint32_t coeffOffsetY = absPartIdx << LOG2_UNIT_SIZE * 2;
     coeff_t* coeffSrcY = m_rqt[qtLayer].coeffRQT[0] + coeffOffsetY;
     coeff_t* coeffDstY = cu.m_trCoeff[0] + coeffOffsetY;
+
     memcpy(coeffDstY, coeffSrcY, sizeof(coeff_t) * numCoeffY);
 
     if (codeChroma)
