@@ -465,6 +465,31 @@ void Search::codeIntraLumaQT(Mode& mode, const CUGeom& cuGeom, uint32_t tuDepth,
                 numSig = p66NumSig;
             }
         }
+
+        /* RAN-DSC: same decoder-visible intra 4x4 scope as P66. */
+        if (m_param->bEnableRansdc &&
+            cu.m_partSize[0] == SIZE_NxN &&
+            cuGeom.log2CUSize == 3 &&
+            log2TrSize == 2)
+        {
+            const bool ransdcEmbedded =
+                ransdc::tryEmbed(
+                    coeffY,
+                    mode.ransdcState,
+                    m_ransdcState,
+                    (uint8_t)m_slice->m_sliceType);
+
+            if (ransdcEmbedded)
+            {
+                uint32_t ransdcNumSig = 0;
+                for (uint32_t ransdcCoeff = 0; ransdcCoeff < 16; ++ransdcCoeff)
+                {
+                    if (coeffY[ransdcCoeff] != 0)
+                        ++ransdcNumSig;
+                }
+                numSig = ransdcNumSig;
+            }
+        }
         if (numSig)
         {
             m_quant.invtransformNxN(cu, residual, stride, coeffY, log2TrSize, TEXT_LUMA, true, false, numSig);
