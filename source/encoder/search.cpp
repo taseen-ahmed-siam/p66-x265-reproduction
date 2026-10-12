@@ -100,6 +100,28 @@ bool Search::initSearch(const x265_param& param, ScalingList& scalingList)
         m_p66PayloadBitCount = (uint64_t)m_p66Payload.size() * 8;
     }
 
+    if (param.bEnableRansdc)
+    {
+        if (!param.ransdcPackageFile || !param.ransdcKeyFile)
+        {
+            x265_log(&param, X265_LOG_ERROR,
+                     "RAN-DSC: --ransdc requires --ransdc-package and --ransdc-key\n");
+            return false;
+        }
+
+        const char* ransdcError = NULL;
+        if (!ransdc::loadRuntimeFiles(param.ransdcPackageFile,
+                                      param.ransdcKeyFile,
+                                      m_ransdcState,
+                                      ransdcError))
+        {
+            x265_log(&param, X265_LOG_ERROR,
+                     "RAN-DSC: initialization failed: %s\n",
+                     ransdcError ? ransdcError : "unknown error");
+            return false;
+        }
+    }
+
     m_bFrameParallel = param.frameNumThreads > 1;
     m_numLayers = g_log2Size[param.maxCUSize] - 2;
 

@@ -980,6 +980,8 @@ void Encoder::destroy()
         free((char*)m_param->analysisReuseFileName);
         free((char*)m_param->scalingLists);
         free((char*)m_param->p66PayloadFile);
+        free((char*)m_param->ransdcPackageFile);
+        free((char*)m_param->ransdcKeyFile);
         free((char*)m_param->csvfn);
         free((char*)m_param->numaPools);
         free((char*)m_param->masteringDisplayColorVolume);

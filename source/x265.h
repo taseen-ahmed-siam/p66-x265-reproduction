@@ -1132,6 +1132,11 @@ typedef struct x265_param
     /* P66 reproduction: external secret payload file */
     const char *p66PayloadFile;
 
+    /* RAN-DSC experimental payload plumbing */
+    int bEnableRansdc;
+    const char *ransdcPackageFile;
+    const char *ransdcKeyFile;
+
     /*== Intra Coding Tools ==*/
 
     /* Enable constrained intra prediction. This causes intra prediction to

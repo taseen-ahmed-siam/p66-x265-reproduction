@@ -126,6 +126,9 @@ void x265_param_default(x265_param* param)
     param->csvLogLevel = 0;
     param->csvfn = NULL;
     param->p66PayloadFile = NULL;
+    param->bEnableRansdc = 0;
+    param->ransdcPackageFile = NULL;
+    param->ransdcKeyFile = NULL;
     param->rc.lambdaFileName = NULL;
     param->bLogCuStats = 0;
     param->decodedPictureHashSEI = 0;
@@ -1182,6 +1185,9 @@ int x265_param_parse(x265_param* p, const char* name, const char* value)
     OPT("stats") p->rc.statFileName = strdup(value);
     OPT("scaling-list") p->scalingLists = strdup(value);
     OPT("p66-payload") p->p66PayloadFile = strdup(value);
+    OPT("ransdc") p->bEnableRansdc = atobool(value);
+    OPT("ransdc-package") p->ransdcPackageFile = strdup(value);
+    OPT("ransdc-key") p->ransdcKeyFile = strdup(value);
     OPT2("pools", "numa-pools") p->numaPools = strdup(value);
     OPT("lambda-file") p->rc.lambdaFileName = strdup(value);
     OPT("analysis-reuse-file") p->analysisReuseFileName = strdup(value);
@@ -2365,6 +2371,11 @@ void x265_copy_params(x265_param* dst, x265_param* src)
     else dst->scalingLists = NULL;
     if (src->p66PayloadFile) dst->p66PayloadFile = strdup(src->p66PayloadFile);
     else dst->p66PayloadFile = NULL;
+    dst->bEnableRansdc = src->bEnableRansdc;
+    if (src->ransdcPackageFile) dst->ransdcPackageFile = strdup(src->ransdcPackageFile);
+    else dst->ransdcPackageFile = NULL;
+    if (src->ransdcKeyFile) dst->ransdcKeyFile = strdup(src->ransdcKeyFile);
+    else dst->ransdcKeyFile = NULL;
     dst->bEnableStrongIntraSmoothing = src->bEnableStrongIntraSmoothing;
     dst->bEnableConstrainedIntra = src->bEnableConstrainedIntra;
     dst->maxNumMergeCand = src->maxNumMergeCand;

@@ -38,6 +38,7 @@
 #include "entropy.h"
 #include "motion.h"
 
+#include "ransdc_runtime.h"
 #if DETAILED_CU_STATS
 #define ProfileCUScopeNamed(name, cu, acc, count) \
     m_stats[cu.m_encData->m_frameEncoderID].count++; \
@@ -268,6 +269,7 @@ public:
     std::vector<uint8_t> m_p66Payload;
     uint64_t m_p66PayloadBitCount;
 
+    ransdc::RuntimeState m_ransdcState;
     Entropy         m_entropyCoder;
     RQTData         m_rqt[NUM_FULL_DEPTH];
 
