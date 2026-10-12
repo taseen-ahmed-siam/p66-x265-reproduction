@@ -139,4 +139,33 @@ SymbolDelta symbolDelta(uint8_t symbol)
     }
 }
 
+uint8_t extractSymbolN3(const int32_t coeffs[3])
+{
+    int64_t value =
+        (int64_t)coeffs[0] +
+        2 * (int64_t)coeffs[1] +
+        3 * (int64_t)coeffs[2];
+
+    int64_t reduced = value % 7;
+    if (reduced < 0)
+        reduced += 7;
+    return (uint8_t)reduced;
+}
+
+bool embedSymbolN3(int32_t coeffs[3], uint8_t target)
+{
+    if (!coeffs || target > 6)
+        return false;
+
+    const uint8_t current = extractSymbolN3(coeffs);
+    const uint8_t delta = (uint8_t)((target + 7 - current) % 7);
+    const SymbolDelta change = symbolDelta(delta);
+
+    if (change.coeffIndex < 0)
+        return true;
+
+    coeffs[(unsigned)change.coeffIndex] += change.step;
+    return true;
+}
+
 } // namespace ransdc

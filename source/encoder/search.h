@@ -108,6 +108,7 @@ struct Mode
     Entropy    contexts;
 
     p66::EmbedState p66State;
+    ransdc::EmbedState ransdcState;
 
     enum { MAX_INTER_PARTS = 2 };
 
@@ -266,6 +267,7 @@ public:
     const Slice*    m_slice;
 
     p66::EmbedState m_p66State;
+    ransdc::EmbedState m_ransdcEmbedState;
     std::vector<uint8_t> m_p66Payload;
     uint64_t m_p66PayloadBitCount;
 
@@ -308,6 +310,16 @@ public:
 
     // mark temp RD entropy contexts as uninitialized; useful for finding loads without stores
     void     invalidateContexts(int fromDepth);
+
+    inline void ransdcSnapshotState(Mode& mode)
+    {
+        mode.ransdcState = m_ransdcEmbedState;
+    }
+
+    inline void ransdcCommitState(const Mode& mode)
+    {
+        m_ransdcEmbedState = mode.ransdcState;
+    }
 
     inline void p66SnapshotState(Mode& mode)
     {

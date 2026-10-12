@@ -76,8 +76,16 @@ bool Search::initSearch(const x265_param& param, ScalingList& scalingList)
     uint32_t maxLog2CUSize = g_log2Size[param.maxCUSize];
     m_param = &param;
 
+    if (param.p66PayloadFile && param.bEnableRansdc)
+    {
+        x265_log(&param, X265_LOG_ERROR,
+                 "P66 and RAN-DSC cannot be enabled together\n");
+        return false;
+    }
+
     m_p66Payload.clear();
     m_p66PayloadBitCount = 0;
+    m_ransdcEmbedState = ransdc::EmbedState();
 
     if (param.p66PayloadFile)
     {
@@ -355,6 +363,8 @@ void Search::codeIntraLumaQT(Mode& mode, const CUGeom& cuGeom, uint32_t tuDepth,
     /* P66: state before this intra TU RDO decision */
     p66::EmbedState p66TUEntryState = mode.p66State;
     p66::EmbedState p66FullState = p66TUEntryState;
+    ransdc::EmbedState ransdcTUEntryState = mode.ransdcState;
+    ransdc::EmbedState ransdcFullState = ransdcTUEntryState;
 
     CUData& cu = mode.cu;
     uint32_t fullDepth  = cuGeom.depth + tuDepth;
@@ -535,11 +545,13 @@ void Search::codeIntraLumaQT(Mode& mode, const CUGeom& cuGeom, uint32_t tuDepth,
      * The split candidate must be evaluated independently.
      */
     p66FullState = mode.p66State;
+    ransdcFullState = mode.ransdcState;
 
     if (mightSplit)
     {
         /* P66: split candidate starts from TU entry state */
         mode.p66State = p66TUEntryState;
+        mode.ransdcState = ransdcTUEntryState;
 
         if (mightNotSplit)
         {
@@ -594,6 +606,7 @@ void Search::codeIntraLumaQT(Mode& mode, const CUGeom& cuGeom, uint32_t tuDepth,
         {
             /* P66: full TU won, restore its carrier state */
             mode.p66State = p66FullState;
+            mode.ransdcState = ransdcFullState;
 
             // recover entropy state of full-size TU encode
             m_entropyCoder.load(m_rqt[fullDepth].rqtTest);
@@ -1645,6 +1658,7 @@ sse_t Search::estIntraPredQT(Mode &intraMode, const CUGeom& cuGeom, const uint32
          * from exactly the same RNG/payload state.
          */
         p66::EmbedState p66PUEntryState = intraMode.p66State;
+        ransdc::EmbedState ransdcPUEntryState = intraMode.ransdcState;
         uint32_t bmode = 0;
 
         if (intraMode.cu.m_lumaIntraDir[puIdx] != (uint8_t)ALL_IDX)
@@ -1759,6 +1773,7 @@ sse_t Search::estIntraPredQT(Mode &intraMode, const CUGeom& cuGeom, const uint32
 
                 /* P66: rejected intra candidates must not consume state */
                 intraMode.p66State = p66PUEntryState;
+        intraMode.ransdcState = ransdcPUEntryState;
 
                 Cost icosts;
                 if (checkTransformSkip)
@@ -1775,6 +1790,7 @@ sse_t Search::estIntraPredQT(Mode &intraMode, const CUGeom& cuGeom, const uint32
 
         /* P66: re-run winner from clean PU entry state */
         intraMode.p66State = p66PUEntryState;
+        intraMode.ransdcState = ransdcPUEntryState;
 
         cu.setLumaIntraDirSubParts(bmode, absPartIdx, depth + initTuDepth);
         m_entropyCoder.load(m_rqt[depth].cur);
@@ -2956,6 +2972,7 @@ void Search::encodeResAndCalcRdInterCU(Mode& interMode, const CUGeom& cuGeom)
      * return here.
      */
     p66::EmbedState p66ResidualEntryState = interMode.p66State;
+    ransdc::EmbedState ransdcResidualEntryState = interMode.ransdcState;
     Yuv* reconYuv = &interMode.reconYuv;
     Yuv* predYuv = &interMode.predYuv;
     uint32_t depth = cuGeom.depth;
@@ -3040,6 +3057,7 @@ void Search::encodeResAndCalcRdInterCU(Mode& interMode, const CUGeom& cuGeom)
              * evaluating estimateResidualQT().
              */
             interMode.p66State = p66ResidualEntryState;
+            interMode.ransdcState = ransdcResidualEntryState;
         }
     }
 
@@ -3320,6 +3338,7 @@ void Search::estimateResidualQT(Mode& mode, const CUGeom& cuGeom, uint32_t absPa
 
     /* P66: state before this TU RDO decision */
     p66::EmbedState p66TUEntryState = mode.p66State;
+    ransdc::EmbedState ransdcTUEntryState = mode.ransdcState;
 
     CUData& cu = mode.cu;
     uint32_t depth = cuGeom.depth + tuDepth;
@@ -3421,6 +3440,7 @@ void Search::estimateResidualQT(Mode& mode, const CUGeom& cuGeom, uint32_t absPa
         numSig[TEXT_LUMA][0] = m_quant.transformNxN(cu, fenc, fencYuv->m_size, resi, resiYuv.m_size, coeffCurY, log2TrSize, TEXT_LUMA, absPartIdx, false);
 
         bool p66EmbeddedLuma = false;
+        bool ransdcEmbeddedLuma = false;
 
         /*
          * P66 reproduction:
@@ -3459,6 +3479,29 @@ void Search::estimateResidualQT(Mode& mode, const CUGeom& cuGeom, uint32_t absPa
                 }
 
                 numSig[TEXT_LUMA][0] = p66NumSig;
+            }
+        }
+
+        if (m_param->bEnableRansdc &&
+            log2TrSize == 2 &&
+            !checkTransformSkipY)
+        {
+            ransdcEmbeddedLuma =
+                ransdc::tryEmbed(
+                    coeffCurY,
+                    mode.ransdcState,
+                    m_ransdcState,
+                    (uint8_t)m_slice->m_sliceType);
+
+            if (ransdcEmbeddedLuma)
+            {
+                uint32_t ransdcNumSig = 0;
+                for (uint32_t ransdcCoeff = 0; ransdcCoeff < 16; ++ransdcCoeff)
+                {
+                    if (coeffCurY[ransdcCoeff] != 0)
+                        ++ransdcNumSig;
+                }
+                numSig[TEXT_LUMA][0] = ransdcNumSig;
             }
         }
 
@@ -3574,6 +3617,20 @@ void Search::estimateResidualQT(Mode& mode, const CUGeom& cuGeom, uint32_t absPa
             mode.p66State = p66TUEntryState;
             mode.p66State.rng = p66AdvancedRng;
         }
+
+        /*
+         * RAN-DSC: null-CBF removes this carrier completely from the
+         * decoder-visible residual syntax, so restore the TU-entry state.
+         */
+        if (m_param->bEnableRansdc &&
+            log2TrSize == 2 &&
+            !checkTransformSkipY &&
+            !cbfFlag[TEXT_LUMA][0])
+        {
+            (void)ransdcEmbeddedLuma;
+            mode.ransdcState = ransdcTUEntryState;
+        }
+
 
 if (codeChroma)
         {
@@ -4012,6 +4069,7 @@ if (codeChroma)
         {
             /* P66: split TU rejected, rollback child carrier state */
             mode.p66State = p66TUEntryState;
+            mode.ransdcState = ransdcTUEntryState;
 
             if (!splitIntoSubTUs)
             {
