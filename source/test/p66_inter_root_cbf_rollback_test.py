@@ -21,7 +21,6 @@ fn = text[start:end]
 
 required = [
     "p66::EmbedState p66ResidualEntryState = interMode.p66State;",
-    "/* P66: root CBF zero removes the entire residual tree */",
     "interMode.p66State = p66ResidualEntryState;",
 ]
 

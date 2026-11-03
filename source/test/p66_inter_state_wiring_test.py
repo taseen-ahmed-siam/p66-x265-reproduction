@@ -23,10 +23,14 @@ assert not missing, (
 
 # Split evaluation must capture its sequential child state,
 # then restore the parent entry state before non-split candidates.
-assert (
-    "splitPred->p66State = m_p66State;\n"
-    "            m_p66State = p66EntryState;"
-    in fn
-), "Missing P66 split capture + rollback sequence"
+import re
+
+assert re.search(
+    r"splitPred->p66State\s*=\s*m_p66State;\s*"
+    r"splitPred->ransdcState\s*=\s*m_ransdcEmbedState;\s*"
+    r"m_p66State\s*=\s*p66EntryState;\s*"
+    r"m_ransdcEmbedState\s*=\s" + r"ransdcEntryState;",
+    fn,
+), "Missing P66/RAN-DSC split capture + rollback sequence"
 
 print("[PASS] P66 inter candidate state wiring")
